@@ -144,8 +144,56 @@ async function applyPayment(db,client,providerId,verified,orderId,event) {
     await db.collection('payments').updateOne({order_id:order.id},{$set:{provider:'pagarme',reference:charge?.id??providerId,method:charge?.payment_method??'unknown',installments:charge?.last_transaction?.installments??1,provider_order_id:providerId,amount_cents:amount,status},$setOnInsert:{id:randomUUID(),created_at:new Date().toISOString()}},{upsert:true,session})
     if(status==='approved'&&!late) {
       const items=await db.collection('order_items').find({order_id:order.id},{session}).toArray()
-      for(const item of items)await db.collection('deliveries').insertOne({id:randomUUID(),order_item_id:item.id,status:'awaiting_supplier',created_at:new Date().toISOString()},{session})
+      await createDeliveries(db,order.id,items,session)
     }
     return {found:true,payment_status:status,status:orderStatus}
+  })}finally{await session.endSession()}
+}
+
+async function createDeliveries(db,orderId,items,session) {
+  const created_at=new Date().toISOString()
+  for(const item of items) {
+    await db.collection('deliveries').insertOne({
+      id:randomUUID(),order_id:orderId,order_item_id:item.id,status:'awaiting_supplier',created_at,
+    },{session})
+  }
+}
+
+export async function confirmReviewedOrder(db,client,orderId,actor) {
+  const session=client.startSession()
+  try{return await session.withTransaction(async()=>{
+    const orders=db.collection('orders')
+    const order=await orders.findOne({id:orderId,...operationalRecord},{session})
+    if(!order) fail('Pedido não encontrado.',404)
+    if(order.status==='confirmed'&&order.payment_status==='approved') return {ok:true}
+    if(order.status!=='payment_review'||order.payment_status!=='approved'||!order.pagarme_order_id) {
+      fail('O pedido precisa de um pagamento aprovado pela Pagar.me.',409)
+    }
+    const payment=await db.collection('payments').findOne({
+      order_id:order.id,provider:'pagarme',provider_order_id:order.pagarme_order_id,status:'approved',amount_cents:order.total_cents,
+    },{session})
+    if(!payment) fail('O pagamento aprovado não corresponde ao pedido.',409)
+    const reservations=await db.collection('stock_reservations').countDocuments({order_id:order.id,status:'reserved'},{session})
+    if(reservations) fail('O pedido ainda tem estoque reservado. Revise a reserva antes de confirmar.',409)
+    const items=await db.collection('order_items').find({order_id:order.id,...operationalRecord},{session}).sort({variant_id:1}).toArray()
+    if(!items.length||items.some(item=>!item.variant_id||!Number.isSafeInteger(item.quantity)||item.quantity<=0)) {
+      fail('O pedido tem itens sem variante ou quantidade válida.',409)
+    }
+    const variants=db.collection('product_variants')
+    for(const item of items) {
+      const result=await variants.updateOne({
+        id:item.variant_id,available:true,
+        $expr:{$gte:[{$subtract:['$stock_total','$stock_reserved']},item.quantity]},
+      },{$inc:{stock_total:-item.quantity}},{session})
+      if(!result.matchedCount) fail('Estoque insuficiente ou indisponível para confirmar o pedido.',409)
+    }
+    const now=new Date().toISOString()
+    await createDeliveries(db,order.id,items,session)
+    await orders.updateOne({id:order.id},{$set:{status:'confirmed',delivery_status:'awaiting_supplier',updated_at:now}},{session})
+    await db.collection('order_events').insertOne({
+      id:randomUUID(),order_id:order.id,event_type:'late_payment_confirmed',
+      note:'Estoque conferido e pedido confirmado.',actor,created_at:now,
+    },{session})
+    return {ok:true}
   })}finally{await session.endSession()}
 }

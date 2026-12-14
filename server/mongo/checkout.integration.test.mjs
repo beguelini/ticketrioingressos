@@ -112,7 +112,7 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     expect(await db.collection('deliveries').countDocuments()).toBe(1)
     expect((await db.collection('product_variants').findOne({id:'v'})).stock_total).toBe(1)
   })
-  it('releases expired reservations on catalog refresh and holds late payments for manual review',async()=>{
+  it('confirms late payments only after checking replacement stock',async()=>{
     await call(checkout())
     await db.collection('orders').updateOne({id:orderId},{$set:{expires_at:'2000-01-01T00:00:00.000Z'}})
     await call({kind:'query',table:'store_products'})
@@ -120,5 +120,22 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     expect((await call({kind:'webhook',body:{id:'hook_late',account:{id:'acc_fixture'},data:{id:'or_fixture'}}})).status).toBe(200)
     expect((await db.collection('orders').findOne({id:orderId})).status).toBe('payment_review')
     expect(await db.collection('deliveries').countDocuments()).toBe(0)
+    const operator={id:'admin-user',email:'admin@example.test'}
+    await db.collection('users').insertOne(operator)
+    await db.collection('staff_roles').insertOne({user_id:operator.id,role:'administrator'})
+    let operatorCookie
+    await issueSession(db,{setHeader:(_name,value)=>{operatorCookie=value.split(';')[0]}},operator)
+    const confirm={kind:'function',name:'confirm-reviewed-order',body:{order_id:orderId}}
+    expect((await call(confirm)).status).toBe(403)
+    await db.collection('product_variants').updateOne({id:'v'},{$set:{stock_total:0}})
+    expect((await call(confirm,operatorCookie)).status).toBe(409)
+    expect(await db.collection('deliveries').countDocuments()).toBe(0)
+    expect((await db.collection('orders').findOne({id:orderId})).status).toBe('payment_review')
+    await db.collection('product_variants').updateOne({id:'v'},{$set:{stock_total:1}})
+    expect((await call(confirm,operatorCookie)).status).toBe(200)
+    expect((await call(confirm,operatorCookie)).status).toBe(200)
+    expect((await db.collection('orders').findOne({id:orderId})).status).toBe('confirmed')
+    expect((await db.collection('product_variants').findOne({id:'v'})).stock_total).toBe(0)
+    expect(await db.collection('deliveries').countDocuments({order_id:orderId})).toBe(1)
   })
 })
