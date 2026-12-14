@@ -1,9 +1,10 @@
 import modules from './modules.json' with {type:'json'}
+import transferPickupTimes from '../../data/transfer-pickup-times.json' with {type:'json'}
 import { randomUUID } from 'node:crypto'
 import { clean, fail, safeObject, text } from './security.mjs'
 const publicTables = new Set(['store_products','product_variants','store_categories','events','event_dates','parade_schools','parade_lineup','store_pages','store_faqs','store_banners','home_blocks','store_settings','support_topics'])
 const ownerFields = {customer_profiles:'user_id',cart_items:'user_id',shopping_carts:'user_id',orders:'customer_id'}
-const privateWrite = {customer_profiles:['user_id','first_name','last_name','phone','country_code','document_type','document_number'],cart_items:['user_id','variant_id','quantity','service_date','pickup_point'],shopping_carts:['user_id']}
+const privateWrite = {customer_profiles:['user_id','first_name','last_name','phone','country_code','document_type','document_number'],cart_items:['user_id','variant_id','quantity','service_date','pickup_point','pickup_time'],shopping_carts:['user_id']}
 const extra = {inquiries:['customer_id','name','email','phone','message','product_id','stage','assigned_to','next_followup_at','estimated_value_cents','utm_source','utm_medium','utm_campaign','updated_at'],crm_activities:['inquiry_id','actor_id','note'],media_spend_daily:['spend_date','utm_source','utm_campaign','amount_cents','notes','created_by']}
 const operationalTables = new Set(['orders','order_items','payments','refunds','stock_reservations','deliveries','transfer_passengers','customer_profiles','inquiries'])
 export const operationalRecord = {is_training:{$ne:true}}
@@ -85,7 +86,7 @@ function validate(table,input,who,insert) {
     row[ownerFields[table]??'customer_id']=who.user.id
     if(table==='inquiries') row.email=who.user.email
   }
-  if(table==='cart_items' && (!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>20||typeof row.variant_id!=='string')) fail('invalid_cart')
+  if(table==='cart_items' && (!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>20||typeof row.variant_id!=='string'||row.pickup_time!=null&&!transferPickupTimes.includes(row.pickup_time))) fail('invalid_cart')
   if(table==='media_spend_daily') {if(!Number.isSafeInteger(row.amount_cents)||row.amount_cents<0||typeof row.spend_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(row.spend_date))fail('invalid_spend');row.created_by=who.user.id}
   if(table==='crm_activities'){row.actor_id=who.user.id;text(row.note,1,2000);text(row.inquiry_id,1,80)}
   if(table==='inquiries'&&insert){text(row.name,2,100);text(row.message,5,2000);row.stage??='new'}

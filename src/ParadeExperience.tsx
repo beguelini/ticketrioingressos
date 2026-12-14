@@ -33,7 +33,7 @@ export function ParadeHomeSection({ dates }: { dates: ParadeDate[] }) {
   return <section className="parade-home" aria-labelledby="parade-home-title">
     <div className="section parade-home__inner">
       <div className="parade-home__intro">
-        <div><span className="parade-eyebrow"><i aria-hidden="true" /> DATAS DOS DESFILES · 2027</span><h2 id="parade-home-title">Cada noite tem<br /><em>seu momento.</em></h2><p>Da Série Ouro ao desfile das Campeãs, encontre a data que faz seu coração bater no ritmo da Sapucaí.</p></div>
+        <div><span className="parade-eyebrow"><i aria-hidden="true" /> DATAS DOS DESFILES · 2027</span><h2 id="parade-home-title">Cada noite tem <em>seu momento</em></h2><p>Da Série Ouro ao desfile das Campeãs, encontre a data que faz seu coração bater no ritmo da Sapucaí.</p></div>
         <Link className="parade-home__all" to="/ordem-dos-desfiles">Explorar a ordem dos desfiles <span aria-hidden="true">↗</span></Link>
       </div>
       <div className="parade-home__dates" aria-label="Datas dos desfiles de 2027">{dates.map((date) => <Link className="parade-home__date" to={`/ordem-dos-desfiles?data=${date.event_date}`} key={date.id}>
@@ -81,13 +81,13 @@ export function ParadePage() {
     <section className="parade-page__hero"><div className="parade-page__hero-inner">
       <Link className="parade-page__back" to="/">← Voltar ao início</Link>
       <span className="parade-eyebrow"><i aria-hidden="true" /> O GUIA DA AVENIDA · 2027</span>
-      <h1>Ordem dos<br /><em>desfiles.</em></h1>
-      <p>Escolha uma noite e descubra quem entra na avenida. A sequência publicada segue as ligas responsáveis pelos desfiles.</p>
+      <h1>Ordem dos <em>desfiles</em></h1>
+      <p>Escolha uma noite e conheça as escolas que desfilam na avenida. A ordem de apresentação segue a programação oficial divulgada pela Liga responsável pelo desfile.</p>
       <div className="parade-page__hero-meta"><span>05—13 FEV 2027</span><span>MARQUÊS DE SAPUCAÍ</span></div>
     </div></section>
     <div className="parade-page__content">
       {loading ? <p className="parade-page__state" role="status">Carregando programação…</p> : error ? <p className="parade-page__state" role="alert">Não foi possível carregar a programação agora. Tente novamente em instantes.</p> : !selected ? <p className="parade-page__state">A programação está em preparação.</p> : <>
-        <div className="parade-page__chooser-head"><div><span className="section-kicker">ESCOLHA SUA NOITE</span><h2>O calendário da Sapucaí.</h2></div><span>Deslize para ver todas as datas →</span></div>
+        <div className="parade-page__chooser-head"><div><span className="section-kicker">ESCOLHA SUA NOITE</span><h2>O calendário da Sapucaí</h2></div><span>Deslize para ver todas as datas →</span></div>
         <nav className="parade-page__dates" aria-label="Selecionar dia do desfile">{dates.map((date) => <button type="button" className={date.id === selected.id ? 'parade-page__date parade-page__date--active' : 'parade-page__date'} aria-pressed={date.id === selected.id} onClick={() => selectDate(date.event_date)} key={date.id}><span>{formatDate(date.event_date, { weekday: 'short' }).replace('.', '')}</span><strong>{date.event_date.slice(-2)}</strong><small>{date.parade_group}</small></button>)}</nav>
         <div className="parade-page__layout">
           <aside className="parade-page__edition"><span className="parade-eyebrow">A NOITE ESCOLHIDA</span><div className="parade-page__edition-date"><strong>{selected.event_date.slice(-2)}</strong><span>FEV<br />2027</span></div><h2>{formatDate(selected.event_date, { weekday: 'long' })}</h2><p className="parade-page__edition-group">{selected.parade_group}</p><p>{dayCopy(selected.parade_group)}</p><div className="parade-page__edition-rule" /><span className="parade-page__edition-place">MARQUÊS DE SAPUCAÍ<br />RIO DE JANEIRO</span></aside>
@@ -96,7 +96,7 @@ export function ParadePage() {
             <div className="parade-page__lineup-footer"><p>A ordem pode ser atualizada pela liga organizadora. Horários individuais só aparecem quando publicados e validados.</p><a href={officialSource.url} target="_blank" rel="noreferrer">Fonte oficial: {officialSource.label} ↗</a></div>
           </section>
         </div>
-        <aside className="parade-page__cta"><div><span>VIVA ESSA NOITE</span><h2>Seu lugar na avenida começa aqui.</h2><p>Explore os ingressos e experiências publicados para {formatDate(selected.event_date, { day: '2-digit', month: 'long' })}. A disponibilidade é confirmada pela equipe.</p></div><Link to={hasProducts ? `/buscar?data=${selected.event_date}` : '/contato'}>{hasProducts ? 'Explorar experiências' : 'Falar com a equipe'} <span aria-hidden="true">↗</span></Link></aside>
+        <aside className="parade-page__cta"><div><span>VIVA ESSA NOITE</span><h2>Seu lugar na avenida começa aqui</h2><p>Explore os ingressos e experiências publicados para {formatDate(selected.event_date, { day: '2-digit', month: 'long' })}. A disponibilidade é confirmada pela equipe.</p></div><Link to={hasProducts ? `/buscar?data=${selected.event_date}` : '/contato'}>{hasProducts ? 'Explorar experiências' : 'Falar com a equipe'} <span aria-hidden="true">↗</span></Link></aside>
       </>}
     </div>
   </div>

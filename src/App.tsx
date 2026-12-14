@@ -13,7 +13,7 @@ import { captureAttribution } from './attribution'
 const SupportChat = lazy(() => import('./SupportChat'))
 
 function Seo() {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   useEffect(() => {
     const names: Record<string, string> = {
       '/': 'Carnaval e experiências no Rio', '/buscar': 'Buscar experiências',
@@ -31,8 +31,12 @@ function Seo() {
     canonical.href = new URL(pathname, window.location.origin).href
     if (!canonical.parentElement) document.head.append(canonical)
     track('page_view', { path: pathname })
-    window.scrollTo(0, 0)
   }, [pathname])
+  useEffect(() => {
+    const target = document.getElementById(hash.slice(1))
+    if (target) target.scrollIntoView()
+    else window.scrollTo(0, 0)
+  }, [pathname, hash])
   return null
 }
 
@@ -94,11 +98,11 @@ function Shell({ children }: { children: React.ReactNode }) {
     </header>
     <main>{children}</main>
     <footer className="site-footer">
-      <div className="footer-anniversary"><span className="footer-anniversary__number" aria-hidden="true">25</span><div><strong>{tr('Há 25 anos, o Rio faz parte da nossa história.', 'For 25 years, Rio has been part of our story.', language)}</strong><span>{tr('Compre com conforto e segurança.', 'Buy with comfort and confidence.', language)}</span></div><Link to="/sobre">{tr('Conheça a Ticket Rio', 'Get to know Ticket Rio', language)} <span aria-hidden="true">↗</span></Link></div>
+      <div className="footer-anniversary"><span className="footer-anniversary__number" aria-hidden="true">25</span><div><strong>{tr('Há 25 anos, o Carnaval do Rio faz parte da nossa história', 'For 25 years, Rio Carnival has been part of our story', language)}</strong><span>{tr('Garanta sua experiência com quem oferece conforto, praticidade e segurança', 'Book with a team that offers comfort, convenience and security', language)}</span></div><Link to="/sobre">{tr('Conheça a Ticket Rio', 'Get to know Ticket Rio', language)} <span aria-hidden="true">↗</span></Link></div>
       <div className="footer-main">
-        <div><Link className="footer-brand" to="/"><img src="/ticket-rio-carnaval.png" alt="Ticket Rio" /></Link><p>O Rio para sentir, viver e lembrar.</p><small>{institution.name} · CNPJ {institution.cnpj}{!institution.confirmed && ' · Dados sujeitos a confirmação.'}</small></div>
+        <div><Link className="footer-brand" to="/"><img src="/ticket-rio-carnaval.png" alt="Ticket Rio" /></Link><p>{tr('O Carnaval do Rio para sentir, viver e guardar na memória', 'Rio Carnival to feel, experience and remember', language)}</p><small>{institution.name} · CNPJ {institution.cnpj}{!institution.confirmed && ' · Dados sujeitos a confirmação.'}</small></div>
         <nav className="footer-links" aria-label="Loja"><Link to="/ingressos">Ingressos</Link><Link to="/ensaio-tecnico">Ensaio Técnico</Link><Link to="/transfers">Transfers</Link><Link to="/city-tours">Rio City Tour</Link><Link to="/metro">Metrô</Link><Link to="/camisetas">Camisetas</Link><Link to="/camarotes">Camarotes</Link></nav>
-        <nav className="footer-links" aria-label={tr('Informações', 'Information', language)}><Link to="/sobre">{tr('Sobre', 'About', language)}</Link><Link to="/contato">{tr('Contato', 'Contact', language)}</Link><Link to="/como-comprar">{tr('Como comprar', 'How to buy', language)}</Link><Link to="/perguntas-frequentes">{tr('Perguntas frequentes', 'FAQ', language)}</Link><Link to="/politica-de-privacidade">{tr('Privacidade', 'Privacy', language)}</Link><Link to="/politica-de-cookies">Cookies</Link><Link to="/termos-de-uso">{tr('Termos de uso', 'Terms of use', language)}</Link><Link to="/termos-de-compra">{tr('Termos de compra', 'Purchase terms', language)}</Link><Link to="/cancelamento-e-reembolso">{tr('Cancelamento', 'Cancellation', language)}</Link></nav>
+        <nav className="footer-links" aria-label={tr('Informações', 'Information', language)}><Link to="/sobre">{tr('Sobre', 'About', language)}</Link><Link to="/contato">{tr('Contato', 'Contact', language)}</Link><Link to="/como-comprar">{tr('Como comprar', 'How to buy', language)}</Link><Link to="/perguntas-frequentes">{tr('Perguntas frequentes', 'FAQ', language)}</Link><Link to="/sambodromo#creditos-das-fotos">{tr('Créditos das fotos', 'Photo credits', language)}</Link><Link to="/politica-de-privacidade">{tr('Privacidade', 'Privacy', language)}</Link><Link to="/politica-de-cookies">Cookies</Link><Link to="/termos-de-uso">{tr('Termos de uso', 'Terms of use', language)}</Link><Link to="/termos-de-compra">{tr('Termos de compra', 'Purchase terms', language)}</Link><Link to="/cancelamento-e-reembolso">{tr('Cancelamento', 'Cancellation', language)}</Link></nav>
         <div className="footer-contact"><strong>Atendimento</strong><a href={`mailto:${encodeURIComponent(institution.email)}`}>{institution.email}</a><a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer">{institution.phone}</a><span>{institution.address}</span><small>{institution.hours}</small></div>
       </div>
       <div className="footer-bottom"><small>© {new Date().getFullYear()} Ticket Rio. {tr('Ingressos e experiências sujeitos à disponibilidade.', 'Tickets and experiences subject to availability.', language)} <button className="footer-consent" type="button" onClick={openConsent}>{tr('Preferências de cookies', 'Cookie preferences', language)}</button></small><span className="arete-credit">Desenvolvido pela <strong>Aretê Marketing &amp; Tecnologia</strong></span></div>

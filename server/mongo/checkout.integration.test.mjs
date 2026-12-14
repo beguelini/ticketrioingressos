@@ -41,7 +41,7 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     })
   },180000)
   beforeEach(async()=>{
-    for(const name of ['users','sessions','staff_roles','orders','order_items','stock_reservations','product_variants','store_products','store_pages','store_settings','webhook_events','payments','deliveries'])await db.collection(name).deleteMany({})
+    for(const name of ['users','sessions','staff_roles','orders','order_items','stock_reservations','product_variants','store_products','store_pages','store_settings','event_dates','webhook_events','payments','deliveries'])await db.collection(name).deleteMany({})
     await db.collection('store_settings').insertOne({key:'commerce_enabled',value:true})
     await db.collection('store_pages').insertOne({slug:'termos-de-compra',version:4,status:'published',approval_status:'approved'})
     await db.collection('store_products').insertOne({id:'p',name_pt:'Ingresso de teste',status:'published',sales_mode:'online',kind:'ticket'})
@@ -67,6 +67,24 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     expect((await call({kind:'query',table:'orders'},r.cookie)).body.data).toHaveLength(1)
     expect((await call({kind:'query',table:'orders'})).status).toBe(403)
     const repeat=await call(checkout(order.request_key),r.cookie);expect(repeat.body.data.order_id).toBe(order.id);expect(providerCalls).toBe(1)
+  })
+  it('requires an offered transfer time and retains it with the order',async()=>{
+    await db.collection('store_products').updateOne({id:'p'},{$set:{
+      kind:'transfer',attributes:{source_options:[{name:'embarque',options:['Escolha o Hotel','Windsor Leme Hotel']}]},
+    }})
+    await db.collection('event_dates').insertOne({id:'transfer-date',event_date:'2027-02-05',status:'published'})
+    const request=checkout()
+    Object.assign(request.body.lines[0],{service_date:'2027-02-05',pickup_point:'Windsor Leme Hotel',pickup_time:'19:00'})
+    expect((await call(request)).status).toBe(400)
+    request.body.lines[0].pickup_time='20:00'
+    request.body.lines[0].pickup_point='Local inexistente'
+    expect((await call(request)).status).toBe(400)
+    request.body.lines[0].pickup_point='Windsor Leme Hotel'
+    const result=await call(request)
+    expect(result.status).toBe(200)
+    expect((await db.collection('order_items').findOne({order_id:result.body.data.order_id})).attributes).toEqual({
+      service_date:'2027-02-05',pickup_point:'Windsor Leme Hotel',pickup_time:'20:00',
+    })
   })
   it('prevents overselling the last available ticket during simultaneous checkouts',async()=>{
     await db.collection('product_variants').updateOne({id:'v'},{$set:{stock_total:1}})
