@@ -5,6 +5,9 @@ const publicTables = new Set(['store_products','product_variants','store_categor
 const ownerFields = {customer_profiles:'user_id',cart_items:'user_id',shopping_carts:'user_id',orders:'customer_id'}
 const privateWrite = {customer_profiles:['user_id','first_name','last_name','phone','country_code','document_type','document_number'],cart_items:['user_id','variant_id','quantity','service_date','pickup_point'],shopping_carts:['user_id']}
 const extra = {inquiries:['customer_id','name','email','phone','message','product_id','stage','assigned_to','next_followup_at','estimated_value_cents','utm_source','utm_medium','utm_campaign','updated_at'],crm_activities:['inquiry_id','actor_id','note'],media_spend_daily:['spend_date','utm_source','utm_campaign','amount_cents','notes','created_by']}
+const operationalTables = new Set(['orders','order_items','payments','refunds','stock_reservations','deliveries','transfer_passengers','customer_profiles','inquiries'])
+export const operationalRecord = {is_training:{$ne:true}}
+export const salesRoles = modules.orders.roles
 const extraRoles = {crm_activities:['administrator','commercial'],media_spend_daily:['administrator','marketing']}
 const keys = {staff_roles:'user_id',customer_profiles:'user_id',shopping_carts:'user_id',store_pages:'slug',store_settings:'key',home_blocks:'block_key'}
 export const tableKey = (table) => keys[table] || 'id'
@@ -17,7 +20,10 @@ export async function scope(db,table,who,write=false) {
     if(table==='inquiries' && who.user) return {customer_id:who.user.id}
     fail('Acesso negado.',403)
   }
-  if(staff) return {}
+  if(staff) {
+    if(table==='payments') return {...operationalRecord,provider:{$ne:'simulation'}}
+    return operationalTables.has(table)?operationalRecord:{}
+  }
   if(table==='staff_roles' && who.user) return who.role && ['commercial','operations','finance'].includes(who.role) ? {role:{$in:['administrator',who.role]}} : {user_id:who.user.id}
   if(table==='support_topics') return {active:true}
   if(publicTables.has(table)) {
@@ -95,15 +101,15 @@ async function joins(db,table,row,select,who) {
     if(select.includes('store_categories(')) result.category=clean(await db.collection('store_categories').findOne({id:row.category_id}))
   }
   if(table==='parade_lineup'&&select.includes('parade_schools(')) result.parade_schools=clean(await db.collection('parade_schools').findOne({id:row.school_id}))
-  if(table==='orders'&&select.includes('order_items(')) result.order_items=(await db.collection('order_items').find({order_id:row.id}).toArray()).map(clean)
+  if(table==='orders'&&select.includes('order_items(')) result.order_items=(await db.collection('order_items').find({order_id:row.id,...operationalRecord}).toArray()).map(clean)
   if(table==='orders'&&(select.includes('sale_details(')||select.includes('sale_customer('))) {
-    if(!['administrator','commercial','operations','finance'].includes(who.role)) fail('Acesso negado.',403)
+    if(!salesRoles.includes(who.role)) fail('Acesso negado.',403)
     const profile=row.customer_snapshot?null:await db.collection('customer_profiles').findOne({user_id:row.customer_id})
     const account=row.customer_snapshot?null:await db.collection('users').findOne({id:row.customer_id})
     result.customer=row.customer_snapshot ?? (profile?{...clean(profile),full_name:[profile.first_name,profile.last_name].filter(Boolean).join(' '),email:account?.email}: {email:account?.email})
     if(select.includes('sale_details(')) {
-    result.payments=(await db.collection('payments').find({order_id:row.id}).toArray()).map(p=>({id:p.id,status:p.status,amount_cents:p.amount_cents,method:p.method,provider:p.provider,installments:p.installments,reference:p.reference,is_training:p.is_training}))
-    result.timeline=(await db.collection('order_events').find({order_id:row.id}).sort({created_at:1}).toArray()).map(e=>({id:e.id,note:e.note??e.event_type??e.type,created_at:e.created_at,actor:e.actor}))
+    result.payments=(await db.collection('payments').find({order_id:row.id,...operationalRecord,provider:{$ne:'simulation'}}).toArray()).map(p=>({id:p.id,status:p.status,amount_cents:p.amount_cents,method:p.method,provider:p.provider,installments:p.installments,reference:p.reference}))
+    result.timeline=(await db.collection('order_events').find({order_id:row.id,...operationalRecord}).sort({created_at:1}).toArray()).map(e=>({id:e.id,note:e.note??e.event_type??e.type,created_at:e.created_at,actor:e.actor}))
     }
   }
   return result
@@ -151,11 +157,21 @@ export async function query(db,who,input) {
   if(operation==='update') {
     const row=validate(table,input.values,who,false);row.updated_at=new Date().toISOString()
     const before=table==='inquiries'?await col.findOne(filter):null
-    await col.updateMany(filter,{$set:row})
+    if(table==='product_variants' && 'stock_total' in row) {
+      const hasId=input.filters.some(f=>f.field==='id'&&f.op==='eq'&&typeof f.value==='string')
+      const hasStock=input.filters.some(f=>f.field==='stock_total'&&f.op==='eq')
+      if(!hasId || !hasStock || row.stock_total===null) fail('Informe a variante, o saldo anterior e o novo saldo.')
+      const availableStock={$or:[{stock_reserved:{$lte:row.stock_total}},{stock_reserved:null}]}
+      const result=await col.updateOne({$and:[filter,availableStock]},{$set:row})
+      if(!result.matchedCount) fail('O saldo mudou ou está abaixo da quantidade reservada. Atualize a lista e tente novamente.',409)
+    } else {
+      await col.updateMany(filter,{$set:row})
+    }
     await audit(db,who,table,'update')
     if(before) await db.collection('crm_activities').insertOne({id:randomUUID(),inquiry_id:before.id,actor_id:who.user.id,note:`Atualização: ${Object.keys(row).filter((k)=>k!=='updated_at').join(', ')}`,created_at:row.updated_at})
     return {data:null,error:null}
   }
+  if(table==='product_variants'&&operation==='upsert') fail('Use a edição de estoque para atualizar uma variante existente.')
   const values=Array.isArray(input.values)?input.values:[input.values]
   if(!values.length||values.length>300) fail('invalid_batch')
   const prepared=values.map((v)=>({...defaults[table],...validate(table,v,who,true)}))

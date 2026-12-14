@@ -5,9 +5,9 @@ import type { User } from './client'
 import { useSearchParams } from 'react-router'
 import { money, api } from './store'
 import { validateImport } from './csv'
+import { useOperationSummary } from './useOperationSummary'
 const Sales = lazy(() => import('./adminSales'))
 const CRM = lazy(() => import('./adminCRM'))
-const Media = lazy(() => import('./adminMedia'))
 const Team = lazy(() => import('./adminTeam'))
 const Support = lazy(() => import('./adminSupport'))
 
@@ -54,37 +54,6 @@ const modules: Module[] = [
     { key: 'parade_group', label: 'Grupo', required: true }, { key: 'starts_at', label: 'Horário previsto' },
     { key: 'status', label: 'Status', kind: 'select', options: ['draft','published','archived'] },
   ] },
-  { table: 'parade_schools', title: 'Escolas', roles: ['administrator','commercial'], fields: [{ key: 'name', label: 'Nome', required: true }] },
-  { table: 'parade_lineup', title: 'Ordem dos desfiles', roles: ['administrator','commercial'], fields: [
-    { key: 'event_date_id', label: 'ID da data', required: true }, { key: 'school_id', label: 'ID da escola', required: true },
-    { key: 'parade_order', label: 'Ordem', kind: 'number', required: true }, { key: 'expected_at', label: 'Horário previsto' },
-    { key: 'notes', label: 'Observações', kind: 'textarea' }, { key: 'status', label: 'Status', kind: 'select', options: ['draft','published'] },
-  ] },
-  { table: 'store_pages', title: 'Páginas e políticas', key: 'slug', roles: ['administrator','commercial'], fields: [
-    { key: 'slug', label: 'Slug', required: true }, { key: 'title_pt', label: 'Título', required: true },
-    { key: 'title_en', label: 'Título em inglês' }, { key: 'body_pt', label: 'Texto em português', kind: 'textarea' },
-    { key: 'body_en', label: 'Texto em inglês', kind: 'textarea' },
-    { key: 'status', label: 'Status', kind: 'select', options: ['draft','published'] },
-    { key: 'approval_status', label: 'Aprovação', kind: 'select', options: ['pending','approved'] },
-    { key: 'version', label: 'Versão', kind: 'number' },
-  ] },
-  { table: 'store_faqs', title: 'Perguntas frequentes', roles: ['administrator','commercial'], fields: [
-    { key: 'question_pt', label: 'Pergunta', required: true }, { key: 'answer_pt', label: 'Resposta', kind: 'textarea', required: true },
-    { key: 'question_en', label: 'Pergunta em inglês' }, { key: 'answer_en', label: 'Resposta em inglês', kind: 'textarea' },
-    { key: 'sort_order', label: 'Ordem', kind: 'number' }, { key: 'status', label: 'Status', kind: 'select', options: ['draft','published'] },
-  ] },
-  { table: 'store_banners', title: 'Banners', roles: ['administrator','commercial'], fields: [
-    { key: 'title_pt', label: 'Título', required: true }, { key: 'title_en', label: 'Título em inglês' },
-    { key: 'image_url', label: 'URL da imagem' }, { key: 'target_url', label: 'Link' },
-    { key: 'sort_order', label: 'Ordem', kind: 'number' }, { key: 'status', label: 'Status', kind: 'select', options: ['draft','published'] },
-  ] },
-  { table: 'home_blocks', title: 'Blocos da home', key: 'block_key', roles: ['administrator','commercial'], fields: [
-    { key: 'block_key', label: 'Bloco', required: true }, { key: 'visible', label: 'Visível', kind: 'boolean' },
-    { key: 'sort_order', label: 'Ordem', kind: 'number' },
-  ] },
-  { table: 'store_settings', title: 'Dados institucionais', key: 'key', roles: ['administrator'], fields: [
-    { key: 'value', label: 'Dados de referência (JSON)', kind: 'json', required: true },
-  ] },
   { table: 'transfer_routes', title: 'Rotas de transfer', roles: ['administrator','operations'], fields: [
     { key: 'product_id', label: 'ID do produto', required: true }, { key: 'service_date', label: 'Data', kind: 'date', required: true },
     { key: 'sambadrome_side', label: 'Lado', kind: 'select', options: ['even','odd'], required: true },
@@ -98,7 +67,6 @@ const modules: Module[] = [
     { key: 'pickup_at', label: 'Horário' }, { key: 'sort_order', label: 'Ordem', kind: 'number' },
   ] },
   { table: 'orders', title: 'Pedidos', roles: ['administrator','commercial','operations','finance'], readOnly: true, fields: [] },
-  { table: 'order_items', title: 'Itens dos pedidos', roles: ['administrator','commercial','operations','finance'], readOnly: true, fields: [] },
   { table: 'payments', title: 'Pagamentos', roles: ['administrator','finance'], readOnly: true, fields: [] },
   { table: 'refunds', title: 'Reembolsos', roles: ['administrator','finance'], readOnly: true, fields: [] },
   { table: 'stock_reservations', title: 'Reservas de estoque', roles: ['administrator','operations'], readOnly: true, fields: [] },
@@ -110,11 +78,6 @@ const modules: Module[] = [
     { key: 'instructions', label: 'Instruções de acesso', kind: 'textarea' },
   ] },
   { table: 'transfer_passengers', title: 'Passageiros', roles: ['administrator','operations'], readOnly: true, fields: [] },
-  { table: 'inquiries', title: 'Consultas', roles: ['administrator','commercial'], readOnly: true, fields: [] },
-  { table: 'customer_profiles', title: 'Clientes', roles: ['administrator','commercial'], readOnly: true, fields: [] },
-  { table: 'notification_attempts', title: 'Notificações', roles: ['administrator','commercial','operations'], readOnly: true, fields: [] },
-  { table: 'audit_log', title: 'Auditoria', roles: ['administrator'], readOnly: true, fields: [] },
-  { table: 'staff_roles', title: 'Usuários internos', roles: ['administrator'], readOnly: true, fields: [] },
 ]
 const display = (value: unknown) => typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '')
 const csvValue = (value: unknown) => `"${display(value).replace(/"/g, '""')}"`
@@ -133,9 +96,12 @@ function AdminTable({ module }: { module: Module }) {
   const key = module.key ?? 'id'
   const load = useCallback(async () => {
     if (!api) return
-    const query = api.from(module.table).select('*').limit(200)
-    const { data, error } = await (module.table === 'store_settings' ? query.eq('key','institutional') : query)
-    setRows((data ?? []) as Record<string, unknown>[])
+    const { data, error } = await api.from(module.table).select('*').limit(200)
+    const loaded = (data ?? []) as Record<string, unknown>[]
+    setRows(module.table === 'product_variants' ? loaded.map(row => ({
+      ...row,
+      stock_available: Math.max(Number(row.stock_total ?? 0) - Number(row.stock_reserved ?? 0), 0),
+    })) : loaded)
     if(error)setMessage(`Não foi possível carregar: ${error.message}`)
   }, [module.table])
   useEffect(() => { void load(); setEdit(null); setView(null); setSearch(''); setImportRows([]) }, [load])
@@ -143,9 +109,11 @@ function AdminTable({ module }: { module: Module }) {
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!api || !edit || saving) return
+    const currentId = edit[key]
+    const original = rows.find(row => row[key] === currentId)
     let payload: Record<string, unknown>
     try {
-      payload = Object.fromEntries(module.fields.filter(({ key: fieldKey }) => fieldKey in edit).map(({ key: fieldKey, kind }) => {
+      payload = Object.fromEntries(module.fields.filter(({ key: fieldKey }) => fieldKey in edit && edit[fieldKey] !== original?.[fieldKey]).map(({ key: fieldKey, kind }) => {
         const raw = edit[fieldKey]
         if (kind === 'number') return [fieldKey, raw === '' || raw === null || raw === undefined ? null : Number(raw)]
         if (kind === 'boolean') return [fieldKey, Boolean(raw)]
@@ -153,11 +121,13 @@ function AdminTable({ module }: { module: Module }) {
         return [fieldKey, raw === '' ? null : raw]
       }))
     } catch { setMessage('JSON inválido. Revise o campo antes de salvar.'); return }
+    if (!Object.keys(payload).length) { setEdit(null); return }
     setSaving(true)
-    const currentId = edit[key]
-    const result = currentId
-      ? await api.from(module.table).update(payload).eq(key, currentId)
-      : await api.from(module.table).insert(payload)
+    const query = currentId ? api.from(module.table).update(payload).eq(key, currentId) : api.from(module.table).insert(payload)
+    if (currentId && module.table === 'product_variants' && 'stock_total' in payload) {
+      query.eq('stock_total', original?.stock_total ?? null)
+    }
+    const result = await query
     setSaving(false)
     setMessage(result.error ? result.error.message : 'Registro salvo.')
     if (!result.error) { setEdit(null); void load() }
@@ -197,7 +167,7 @@ function AdminTable({ module }: { module: Module }) {
   const visible = rows.filter((row) => !search || JSON.stringify(row).toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')))
   const columns = summaryColumns(rows,module.fields)
   const columnLabel=(column:string)=>column.endsWith('_cents')?fieldLabel(column):module.fields.find(f=>f.key===column)?.label??fieldLabel(column)
-  return <section className="admin-panel"><div className="admin-panel-head"><div><span className="section-kicker">PAINEL TICKET RIO</span><h1>{module.title}</h1><p>{module.readOnly?'Consulte os registros e abra a ficha completa.':'Encontre, revise e mantenha os registros da operação.'}</p></div><div className="admin-actions">{!module.readOnly && module.table !== 'store_settings' && <button className="button" type="button" onClick={() => setEdit({})}>Novo registro</button>}<button className="secondary-button" type="button" onClick={download} disabled={!rows.length}>Exportar CSV</button></div></div>
+  return <section className="admin-panel"><div className="admin-panel-head"><div><span className="section-kicker">PAINEL TICKET RIO</span><h1>{module.title}</h1><p>{module.readOnly?'Consulte os registros e abra a ficha completa.':'Encontre, revise e mantenha os registros da operação.'}</p></div><div className="admin-actions">{!module.readOnly && <button className="button" type="button" onClick={() => setEdit({})}>Novo registro</button>}<button className="secondary-button" type="button" onClick={download} disabled={!rows.length}>Exportar CSV</button></div></div>
     <label className="field">Buscar<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filtrar registros" /></label>
     {['store_products','product_variants'].includes(module.table) && <details className="import-panel"><summary>Importar CSV com prévia</summary><p>Modelo: {module.table === 'store_products' ? 'sku,slug,name_pt,kind,summary_pt' : 'sku,product_id,name_pt,price_cents,currency'}. Sem sobrescrita; registros importados ficam indisponíveis.</p><input type="file" accept=".csv,text/csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewCsv(file) }} />{importRows.length > 0 && <><p>Prévia de {importRows.length} registro(s): {importRows.slice(0, 3).map((row) => String(row.sku)).join(', ')}</p><button className="button" type="button" onClick={() => void confirmImport()}>Confirmar gravação</button></>}</details>}
     {message && <p role="status" className="admin-message">{message}</p>}
@@ -207,24 +177,22 @@ function AdminTable({ module }: { module: Module }) {
   </section>
 }
 
+const salesRoles = ['administrator','commercial','operations','finance']
+
 function Dashboard() {
-  const [counts, setCounts] = useState({ orders: 0, products: 0, inquiries: 0, pendingDeliveries: 0, approvedRevenue: 0, approvedOrders: 0 })
-  useEffect(() => {
-    if (!api) return
-    void Promise.all([
-      api.from('orders').select('id', { count: 'exact', head: true }),
-      api.from('store_products').select('id', { count: 'exact', head: true }),
-      api.from('inquiries').select('id', { count: 'exact', head: true }),
-      api.from('deliveries').select('id', { count: 'exact', head: true }).neq('status','available_official_app').neq('is_training',true),
-      api.from('orders').select('total_cents').eq('payment_status','approved').neq('is_training',true),
-    ]).then(([orders, products, inquiries, deliveries, revenue]) => setCounts({
-      orders: orders.count ?? 0, products: products.count ?? 0, inquiries: inquiries.count ?? 0,
-      pendingDeliveries: deliveries.count ?? 0,
-      approvedRevenue: (revenue.data ?? []).reduce((sum, order) => sum + order.total_cents, 0),
-      approvedOrders: revenue.data?.length ?? 0,
-    }))
-  }, [])
-  return <section className="admin-panel"><span className="section-kicker">VISÃO GERAL</span><h2>Operação Ticket Rio</h2><div className="metric-grid"><div><small>Receita aprovada</small><strong>{money(counts.approvedRevenue)}</strong></div><div><small>Pedidos</small><strong>{counts.orders}</strong></div><div><small>Produtos cadastrados</small><strong>{counts.products}</strong></div><div><small>Consultas</small><strong>{counts.inquiries}</strong></div><div><small>Entregas pendentes</small><strong>{counts.pendingDeliveries}</strong></div><div><small>Ticket médio aprovado</small><strong>{counts.approvedOrders ? money(Math.round(counts.approvedRevenue / counts.approvedOrders)) : '—'}</strong></div></div><p>Ticket médio = receita de pedidos com pagamento aprovado ÷ quantidade desses pedidos.</p></section>
+  const {summary, error} = useOperationSummary()
+  return <section className="admin-panel">
+    <span className="section-kicker">VISÃO GERAL</span><h2>Operação Ticket Rio</h2>
+    {error ? <p className="admin-message" role="alert">{error}</p> : !summary ? <p role="status">Carregando indicadores…</p> :
+      <div className="metric-grid">
+        <div><small>Receita aprovada</small><strong>{money(summary.approved_cents)}</strong></div>
+        <div><small>Pedidos registrados</small><strong>{summary.orders}</strong></div>
+        <div><small>Pedidos pagos</small><strong>{summary.approved_orders}</strong></div>
+        <div><small>Unidades disponíveis online</small><strong>{summary.sellable_units}</strong></div>
+        <div><small>Entregas pendentes</small><strong>{summary.pending_deliveries}</strong></div>
+        <div><small>Ticket médio aprovado</small><strong>{summary.approved_orders ? money(Math.round(summary.approved_cents / summary.approved_orders)) : '—'}</strong></div>
+      </div>}
+  </section>
 }
 
 export function AdminPage({ user, onSignOut }: { user: User; onSignOut: () => void }) {
@@ -237,10 +205,11 @@ export function AdminPage({ user, onSignOut }: { user: User; onSignOut: () => vo
     void api.from('staff_roles').select('role').eq('user_id', user.id).maybeSingle().then(({ data }) => { setRole(data?.role ?? null); setChecked(true) })
   }, [user])
   if (!checked) return <div className="admin-loading">Verificando acesso…</div>
-  if (!role) return <div className="admin-access"><h1>Acesso restrito</h1><p>Esta conta não possui função interna autorizada.</p><button onClick={onSignOut}>Sair</button></div>
+  if (!role || !salesRoles.includes(role)) return <div className="admin-access"><h1>Acesso restrito</h1><p>Acesse com uma conta autorizada para vendas, estoque ou atendimento.</p><button onClick={onSignOut}>Sair</button></div>
   const allowed = modules.filter((module) => module.roles.includes(role))
   const selected = allowed.find((module) => module.table === params.get('modulo'))
-  const section = params.get('secao') ?? (role === 'marketing' ? 'media' : null)
+  const requestedSection = params.get('secao')
+  const section = !selected && ['sales','support','crm','team'].includes(requestedSection ?? '') ? requestedSection : null
   const choose = (name: string) => setParams(name ? { secao: name } : {})
-  return <div className="admin-layout"><aside className="admin-sidebar"><div className="admin-brand"><span>TR</span><div><strong>Ticket Rio</strong><small>Controle</small></div></div><p className="admin-sidebar-label">VISÃO</p><button className={!section && !selected ? 'admin-nav-current' : ''} type="button" onClick={() => choose('')}>Visão geral</button>{['administrator','commercial','operations','finance'].includes(role) && <button className={section === 'sales' || selected?.table === 'orders' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('sales')}>Vendas</button>}{['administrator','commercial','operations','finance'].includes(role) && <button className={section === 'support' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('support')}>Atendimento</button>}{['administrator','commercial'].includes(role) && <button className={section === 'crm' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('crm')}>CRM de leads</button>}{['administrator','marketing'].includes(role) && <button className={section === 'media' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('media')}>Mídia e campanhas</button>}{role === 'administrator' && <button className={section === 'team' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('team')}>Equipe e acessos</button>}<button className="admin-sidebar-toggle" type="button" aria-expanded={operationsOpen} onClick={() => setOperationsOpen(!operationsOpen)}>OPERAÇÃO <span aria-hidden="true">{operationsOpen ? '−' : '+'}</span></button>{(operationsOpen) && allowed.filter((module) => !['inquiries','staff_roles'].includes(module.table)).map((module) => <button className={selected?.table === module.table ? 'admin-nav-current admin-module' : 'admin-module'} key={module.table} type="button" onClick={() => setParams({ modulo: module.table })}>{module.title}</button>)}<div className="admin-sidebar-bottom"><small>{user.email}<br />{presentValue('role',role)}</small><button type="button" onClick={onSignOut}>Sair da conta</button></div></aside><main className="admin-content"><header className="admin-topbar"><span>PAINEL ADMINISTRATIVO</span><a href="/" target="_blank" rel="noreferrer">Abrir loja ↗</a></header><Suspense fallback={<p>Carregando seção…</p>}>{(section === 'sales' || selected?.table === 'orders') && ['administrator','commercial','operations','finance'].includes(role) ? <Sales /> : section === 'support' && ['administrator','commercial','operations','finance'].includes(role) ? <Support user={user} /> : section === 'crm' && ['administrator','commercial'].includes(role) ? <CRM user={user} /> : section === 'media' && ['administrator','marketing'].includes(role) ? <Media user={user} /> : section === 'team' && role === 'administrator' ? <Team user={user} /> : selected ? <AdminTable module={selected} /> : <Dashboard />}</Suspense></main></div>
+  return <div className="admin-layout"><aside className="admin-sidebar"><div className="admin-brand"><span>TR</span><div><strong>Ticket Rio</strong><small>Controle</small></div></div><p className="admin-sidebar-label">VISÃO</p><button className={!section && !selected ? 'admin-nav-current' : ''} type="button" onClick={() => choose('')}>Visão geral</button><button className={section === 'sales' || selected?.table === 'orders' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('sales')}>Vendas</button><button className={section === 'support' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('support')}>Atendimento</button>{['administrator','commercial'].includes(role) && <button className={section === 'crm' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('crm')}>CRM de leads</button>}{role === 'administrator' && <button className={section === 'team' ? 'admin-nav-current' : ''} type="button" onClick={() => choose('team')}>Equipe e acessos</button>}<button className="admin-sidebar-toggle" type="button" aria-expanded={operationsOpen} onClick={() => setOperationsOpen(!operationsOpen)}>OPERAÇÃO <span aria-hidden="true">{operationsOpen ? '−' : '+'}</span></button>{(operationsOpen) && allowed.filter((module) => module.table !== 'orders').map((module) => <button className={selected?.table === module.table ? 'admin-nav-current admin-module' : 'admin-module'} key={module.table} type="button" onClick={() => setParams({ modulo: module.table })}>{module.title}</button>)}<div className="admin-sidebar-bottom"><small>{user.email}<br />{presentValue('role',role)}</small><button type="button" onClick={onSignOut}>Sair da conta</button></div></aside><main className="admin-content"><header className="admin-topbar"><span>PAINEL ADMINISTRATIVO</span><a href="/" target="_blank" rel="noreferrer">Abrir loja ↗</a></header><Suspense fallback={<p>Carregando seção…</p>}>{(section === 'sales' || selected?.table === 'orders') ? <Sales /> : section === 'support' ? <Support user={user} /> : section === 'crm' && ['administrator','commercial'].includes(role) ? <CRM user={user} /> : section === 'team' && role === 'administrator' ? <Team user={user} /> : selected ? <AdminTable key={selected.table} module={selected} /> : <Dashboard />}</Suspense></main></div>
 }

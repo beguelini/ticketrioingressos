@@ -4,7 +4,7 @@ import {query} from './data.mjs'
 import {visitor,staff} from './support.mjs'
 import {manageStaff} from './team.mjs'
 import {upload} from './files.mjs'
-import {mediaReport} from './reports.mjs'
+import {mediaReport,operationSummary} from './reports.mjs'
 import {quote,checkout,webhook,expire} from './commerce.mjs'
 import {fail,rateLimit} from './security.mjs'
 export async function handler(req,res) {
@@ -50,6 +50,7 @@ export async function handler(req,res) {
     else if(input.kind==='function'&&input.name==='manage-staff')data=await manageStaff(db,client,who,input.body,baseUrl)
     else if(input.kind==='function'&&input.name==='pagarme-checkout')data=await checkout(db,client,who,input.body,baseUrl,req,res)
     else if(input.kind==='rpc'&&input.name==='quote_cart')data=await quote(db,input.body.lines)
+    else if(input.kind==='rpc'&&input.name==='operation_summary')data=await operationSummary(db,who)
     else if(input.kind==='rpc'&&input.name==='media_performance')data=await mediaReport(db,who,input.body)
     else if(input.kind==='webhook')data=await webhook(db,client,input.body)
     else if(input.kind==='cron') {if(!process.env.CRON_SECRET||req.headers.authorization!==`Bearer ${process.env.CRON_SECRET}`)fail('unauthorized',401);await expire(db,client);data={ok:true}}

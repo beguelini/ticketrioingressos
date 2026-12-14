@@ -75,6 +75,43 @@ describe.skipIf(!enabled)('MongoDB isolated end-to-end API',()=>{
   const report=await mediaReport(db,{role:'administrator'},{from_date:'2026-10-01',to_date:'2026-10-31'})
   expect(report.find(r=>r.utm_source==='qa').revenue_cents).toBe(10000)
  })
+ it('reports real sales and sellable inventory without counting expired orders as paid',async()=>{
+  await db.collection('orders').insertOne({id:'real-expired',status:'expired',payment_status:'pending',total_cents:40000})
+  await db.collection('product_variants').insertOne({
+    id:'hidden-variant',sku:'HIDDEN',product_id:'draft',available:true,currency:'BRL',price_cents:10000,stock_total:55,stock_reserved:0,
+  })
+  await db.collection('deliveries').insertMany([
+    {id:'real-delivery',status:'awaiting_supplier'},
+    {id:'training-delivery',status:'awaiting_supplier',is_training:true},
+    {id:'cancelled-delivery',status:'cancelled'},
+  ])
+  const input={kind:'rpc',name:'operation_summary'}
+  expect((await call(input,customerCookie)).status).toBe(403)
+  expect((await call(input,adminCookie)).body.data).toEqual({
+    orders:4,approved_orders:1,approved_cents:10000,sellable_units:2,pending_deliveries:1,
+  })
+  const orders=await call({kind:'query',table:'orders',limit:1,count:true,filters:[{field:'payment_status',op:'eq',value:'approved'}]},adminCookie)
+  expect(orders.body.count).toBe(1)
+  expect(orders.body.data.map(order=>order.id)).toEqual(['real-revenue'])
+  const testOrder=await call({kind:'query',table:'orders',select:'*,sale_details(*)',filters:[{field:'id',op:'eq',value:'training-revenue'}],single:true},adminCookie)
+  expect(testOrder.body.data).toBeNull()
+ })
+ it('prevents stale stock writes and stock below active reservations',async()=>{
+  const stock=db.collection('product_variants')
+  await stock.updateOne({id:'variant'},{$set:{stock_reserved:1}})
+  const update=(before,after)=>call({
+    kind:'query',table:'product_variants',operation:'update',values:{stock_total:after},
+    filters:[{field:'id',op:'eq',value:'variant'},{field:'stock_total',op:'eq',value:before}],
+  },adminCookie)
+  try {
+    expect((await update(2,0)).status).toBe(409)
+    expect((await update(3,4)).status).toBe(409)
+    expect((await update(2,3)).status).toBe(200)
+    expect(await stock.findOne({id:'variant'})).toMatchObject({stock_total:3,stock_reserved:1})
+  } finally {
+    await stock.updateOne({id:'variant'},{$set:{stock_total:2,stock_reserved:0}})
+  }
+ })
  it('does not allow customer self-assignment of staff roles',async()=>expect((await call({kind:'query',table:'staff_roles',operation:'insert',values:{user_id:customer.id,role:'administrator'}},customerCookie)).status).toBe(403))
  it('does not allow clients to approve payments or orders',async()=>expect((await call({kind:'query',table:'orders',operation:'update',values:{payment_status:'approved'},filters:[{field:'id',op:'eq',value:'own-order'}]},customerCookie)).status).toBe(403))
  it('rejects query operator injection over HTTP',async()=>expect((await call({kind:'query',table:'store_products',filters:[{field:'status',op:'eq',value:{$ne:'draft'}}]})).status).toBe(400))
