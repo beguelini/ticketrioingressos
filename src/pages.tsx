@@ -8,7 +8,7 @@ import { ParadeHomeSection } from './ParadeExperience'
 import transferPickupTimes from '../data/transfer-pickup-times.json'
 
 const catalogDate = (product: CatalogProduct) => product.event_dates?.event_date ??
-  (typeof product.attributes.service_date === 'string' ? product.attributes.service_date : undefined)
+  (typeof product.attributes?.service_date === 'string' ? product.attributes.service_date : undefined)
 
 const catalogSubtitles: Partial<Record<ProductKind, [string, string]>> = {
   transfer: ['Conheça as opções disponíveis e confira os detalhes para fazer a melhor escolha com segurança', 'Browse the available options and check the details to make an informed choice'],
@@ -188,7 +188,7 @@ export function ProductPage() {
   if (loading) return <div className="page-container"><p role="status">Carregando produto…</p></div>
   if (!product) return <div className="page-container"><Empty title="Produto indisponível" detail="Este produto não está publicado ou foi removido." action={<Link to="/ingressos">Ver catálogo</Link>} /></div>
   const canCart = commerceEnabled && product.sales_mode === 'online' && variant && variant.available && variant.price_cents !== null && variant.stock_total - variant.stock_reserved >= variant.min_quantity
-  const images = [product.image_url, ...product.gallery].filter((image): image is string => typeof image === 'string' && image.length > 0)
+  const images = [product.image_url, ...(product.gallery ?? [])].filter((image): image is string => typeof image === 'string' && image.length > 0)
   const isEditorialTicket = product.kind === 'ticket' && product.image_url?.startsWith('/images/ingressos/')
   const isEditorialPackage = product.kind === 'package' && product.image_url?.startsWith('/images/camarotes/')
   const isEditorialTransfer = product.kind === 'transfer' && product.image_url?.startsWith('/images/transfers/')
