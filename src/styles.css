@@ -99,3 +99,21 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 
 /* Shared Ticket Rio material and interaction system. Existing copy and photography retained. */
 :root{--blue:#0874c9;--blue-hover:#005da8;--soft:#f4f8fd;--line:#e0e8f1}.site-header{background:#ffffffed;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-bottom-color:#e1eaf3;box-shadow:0 5px 25px #16365506}.button,.secondary-button,.home-search__submit{border-radius:999px;min-height:46px;transition:background .2s ease,box-shadow .2s ease,transform .2s ease}.button:hover,.home-search__submit:hover{box-shadow:0 6px 20px #0874c926}.button:active,.secondary-button:active{transform:scale(.98)}.home-search{background:#ffffffed;backdrop-filter:blur(20px);border-color:#e1e9f2;border-radius:28px;box-shadow:0 18px 50px #153d6417}.home-search__query,.home-search__select{background:#f9fbfe;border-color:#dbe6f0;border-radius:16px}.product-card{border-radius:22px;box-shadow:0 5px 22px #17365808;transition:transform .22s ease,box-shadow .22s ease;overflow:hidden}.product-card:hover{transform:translateY(-3px);box-shadow:0 12px 32px #17365814}.checkout-card,.auth-card,.account-card{border-radius:24px;border-color:#e0e8f1;box-shadow:0 12px 40px #17365808}.page-intro h1{letter-spacing:-.045em}.home-search__quick a{padding:8px 13px}.support-launcher{box-shadow:0 8px 25px #14375526}input,select,textarea{scroll-margin-block:100px}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #0874c9;outline-offset:3px}@media(max-width:759px){.site-header{position:sticky;top:0}.nav{background:#fffffff7;backdrop-filter:blur(20px);border-radius:0 0 22px 22px}.header-actions{gap:13px}.menu-action,.lang-switch{min-width:40px;min-height:44px}.product-card{border-radius:18px}.home-search{border-radius:24px}.button{min-height:48px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}@media(prefers-reduced-transparency:reduce){.site-header,.nav,.home-search{background:#fff;backdrop-filter:none}}
+
+/* Keep the anniversary copy readable over the Carnival photograph. */
+.about-anniversary {
+  background: linear-gradient(105deg, #f1f8fbf7 25%, #f1f8fbe8 65%, #f1f8fbab),
+    url('/images/bloco-de-rua.webp') center 45% / cover;
+}
+.hero h1 {
+  max-width: 1000px;
+  text-wrap: balance;
+}
+.pickup-guide {
+  margin-top: 36px;
+  scroll-margin-top: 112px;
+}
+.pickup-guide ul {
+  padding-inline-start: 22px;
+  line-height: 1.8;
+}

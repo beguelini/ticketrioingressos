@@ -47,7 +47,7 @@ export type Variant = {
   attributes: Record<string, unknown>
 }
 export type CatalogProduct = Product & { product_variants: Variant[] }
-export type CartLine = { variant_id: string; quantity: number; service_date?: string; pickup_point?: string }
+export type CartLine = { variant_id: string; quantity: number; service_date?: string; pickup_point?: string; pickup_time?: string }
 export type Language = 'pt' | 'en'
 export type Institution = { name: string; cnpj: string; phone: string; whatsapp: string; email: string; address: string; hours: string; confirmed: boolean }
 export const referenceInstitution: Institution = {
@@ -63,10 +63,10 @@ export const money = (cents: number, currency = 'BRL', language: Language = 'pt'
 export const categories: { kind: ProductKind; pt: string; en: string; image: string; path: string; categorySlug?: string }[] = [
   { kind: 'ticket', pt: 'Ingressos', en: 'Tickets', image: '/images/avenida-noturna.webp', path: '/ingressos' },
   { kind: 'ticket', pt: 'Ensaio Técnico', en: 'Technical Rehearsal', image: '/images/ensaio-tecnico.jpg', path: '/ensaio-tecnico', categorySlug: 'ensaio-tecnico' },
-  { kind: 'package', pt: 'Camarotes', en: 'VIP lounges', image: '/images/camarote-vista.webp', path: '/camarotes' },
+  { kind: 'package', pt: 'Camarotes', en: 'VIP lounges', image: '/images/camarotes/camarote-atmosfera-sexta-serie-ouro-05-02-2027-1-vaga-pessoa.jpg', path: '/camarotes' },
   { kind: 'transfer', pt: 'Transfers', en: 'Transfers', image: '/images/rio-pelo-mar.webp', path: '/transfers' },
   { kind: 'tour', pt: 'Rio City Tour', en: 'Rio City Tour', image: '/images/pao-de-acucar.webp', path: '/city-tours' },
-  { kind: 'metro', pt: 'Metrô', en: 'Metro', image: '/images/santa-teresa-bonde.webp', path: '/metro' },
+  { kind: 'metro', pt: 'Metrô', en: 'Metro', image: '/images/metro-estacao-cidade-nova.jpg', path: '/metro' },
   { kind: 'apparel', pt: 'Camisetas e abadás', en: 'T-shirts and costumes', image: '/images/bloco-de-rua.webp', path: '/camisetas' },
 ]
 

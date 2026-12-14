@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {fail,text,rateLimit} from './security.mjs'
 import {issueSession} from './auth.mjs'
 import {operationalRecord} from './data.mjs'
+import transferPickupTimes from '../../data/transfer-pickup-times.json' with {type:'json'}
 export async function quote(db,lines,session) {
   if(!Array.isArray(lines)||!lines.length||lines.length>20)fail('invalid_cart')
   if(new Set(lines.map((l)=>l.variant_id)).size!==lines.length)fail('duplicate_variant')
@@ -12,11 +13,13 @@ export async function quote(db,lines,session) {
     const p=v?await db.collection('store_products').findOne({id:v.product_id,status:'published',sales_mode:'online'},{session}):null
     if(!p||!v.available||v.currency!=='BRL'||!Number.isSafeInteger(v.price_cents)||v.price_cents<=0||line.quantity<v.min_quantity||line.quantity>v.max_quantity||(v.stock_total-v.stock_reserved)<line.quantity)fail('unavailable_variant',409)
     if(p.kind==='transfer') {
-      if(typeof line.service_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(line.service_date)||typeof line.pickup_point!=='string'||line.pickup_point.length<2||line.pickup_point.length>200)fail('transfer_selection_required')
+      if(typeof line.service_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(line.service_date)||typeof line.pickup_point!=='string'||line.pickup_point.length<2||line.pickup_point.length>200||!transferPickupTimes.includes(line.pickup_time))fail('transfer_selection_required')
       const date=await db.collection('event_dates').findOne({event_date:line.service_date,status:'published'},{session})
       if(!date)fail('invalid_service_date')
+      const pickupPoints=p.attributes?.source_options?.find(option=>option.name==='embarque')?.options
+      if(Array.isArray(pickupPoints)&&(!pickupPoints.includes(line.pickup_point)||/^(escolha|selecione)/i.test(line.pickup_point))) fail('invalid_pickup_point')
     }
-    items.push({variant_id:v.id,product_id:p.id,product_name:p.name_pt,variant_name:v.name_pt,name:`${p.name_pt} · ${v.name_pt}`,quantity:line.quantity,unit_price_cents:v.price_cents,total_cents:line.quantity*v.price_cents,line_total_cents:line.quantity*v.price_cents,attributes:{...v.attributes,...(p.kind==='transfer'?{service_date:line.service_date,pickup_point:line.pickup_point}:{})}})
+    items.push({variant_id:v.id,product_id:p.id,product_name:p.name_pt,variant_name:v.name_pt,name:`${p.name_pt} · ${v.name_pt}`,quantity:line.quantity,unit_price_cents:v.price_cents,total_cents:line.quantity*v.price_cents,line_total_cents:line.quantity*v.price_cents,attributes:{...v.attributes,...(p.kind==='transfer'?{service_date:line.service_date,pickup_point:line.pickup_point,pickup_time:line.pickup_time}:{})}})
   }
   const total=items.reduce((s,i)=>s+i.total_cents,0)
   if(!Number.isSafeInteger(total)||total<=0)fail('invalid_total')
