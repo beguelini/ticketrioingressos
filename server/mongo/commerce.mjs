@@ -88,15 +88,29 @@ async function pagarmeGet(path) {
 export async function reconcilePayment(db,client,orderId) {
   const order=await db.collection('orders').findOne({id:orderId,...operationalRecord})
   if(!order?.pagarme_link_id) fail('Pedido sem link da Pagar.me.',404)
-  const providerOrders=await pagarmeGet(`/orders?code=${encodeURIComponent(order.id)}&size=2`)
-  if(!Array.isArray(providerOrders.data)) fail('A Pagar.me retornou uma resposta inesperada.',503)
-  const matches=providerOrders.data.filter(candidate=>candidate.code===order.id)
-  if(!matches.length) return {found:false}
-  if(matches.length!==1 || Number(providerOrders.paging?.total)>1 || !/^or_[A-Za-z0-9]+$/.test(matches[0].id)) {
-    fail('Não foi possível identificar uma única transação para este pedido.',409)
+  let providerId=order.pagarme_order_id
+  let verified
+  if(!providerId) {
+    const providerOrders=await pagarmeGet(`/orders?code=${encodeURIComponent(order.id)}&size=10`)
+    if(!Array.isArray(providerOrders.data)) fail('A Pagar.me retornou uma resposta inesperada.',503)
+    const matches=providerOrders.data.filter(candidate=>candidate.code===order.id)
+    if(!matches.length) return {found:false}
+    if(Number(providerOrders.paging?.total)>matches.length || matches.some(candidate=>!/^or_[A-Za-z0-9]+$/.test(candidate.id))) {
+      fail('Não foi possível identificar uma transação da Pagar.me para este pedido.',409)
+    }
+    if(matches.length===1) {
+      providerId=matches[0].id
+    } else {
+      const candidates=await Promise.all(matches.map(candidate=>pagarmeGet(`/orders/${candidate.id}`)))
+      const paid=candidates.filter(candidate=>candidate.status==='paid')
+      const consistent=candidates.every((candidate,index)=>candidate.id===matches[index].id&&candidate.code===order.id)
+      if(!consistent||paid.length!==1) fail('O pedido tem múltiplas transações e precisa de conferência financeira.',409)
+      verified=paid[0]
+      providerId=verified.id
+    }
   }
-  const providerId=matches[0].id
-  const verified=await pagarmeGet(`/orders/${providerId}`)
+  if(!/^or_[A-Za-z0-9]+$/.test(providerId)) fail('Referência de pagamento inválida.',409)
+  verified??=await pagarmeGet(`/orders/${providerId}`)
   await expire(db,client,order.id)
   return applyPayment(db,client,providerId,verified,order.id)
 }

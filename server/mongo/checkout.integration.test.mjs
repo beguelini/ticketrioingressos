@@ -8,7 +8,7 @@ const enabled=process.env.TICKETRIO_INTEGRATION==='1'
 if(enabled)process.loadEnvFile('.env.local')
 if(enabled&&process.env.DATA_BACKEND==='supabase')vi.setConfig({testTimeout:120000,hookTimeout:180000})
 describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
-  let db,client,server,base,orderId,providerCalls,providerHasOrder
+  let db,client,server,base,orderId,providerCalls,providerHasOrder,duplicateProviderStatus
   const testDb=`ticketrio_test_${randomUUID().replaceAll('-','').slice(0,16)}`
   const nativeFetch=globalThis.fetch
   const saved={key:process.env.PAGARME_SECRET_KEY,account:process.env.PAGARME_ACCOUNT_ID}
@@ -32,8 +32,10 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
       if(String(url).includes('/core/v5/orders?')) {
         expect(new URL(url).searchParams.get('code')).toBe(orderId)
         const data=providerHasOrder?[{id:'or_fixture',code:orderId}]:[]
+        if(duplicateProviderStatus) data.push({id:'or_duplicate',code:orderId})
         return Response.json({data,paging:{total:data.length}})
       }
+      if(String(url).endsWith('/orders/or_duplicate')) return Response.json({id:'or_duplicate',code:orderId,currency:'BRL',amount:10000,status:duplicateProviderStatus,charges:[{status:duplicateProviderStatus,amount:10000}]})
       if(String(url).includes('/core/v5/orders/'))return new Response(JSON.stringify({id:'or_fixture',code:orderId,currency:'BRL',status:'paid',customer:{name:'Cliente Verificado',email:'pagador@example.test',document_type:'CPF',document:'00000000000'},items:[{amount:10000,quantity:1}],charges:[{id:'ch_fixture',status:'paid',payment_method:'pix',amount:10000}]}))
       throw Error('Unexpected external request')
     })
@@ -46,6 +48,7 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     await db.collection('product_variants').insertOne({id:'v',product_id:'p',name_pt:'Padrão',price_cents:10000,currency:'BRL',available:true,stock_total:2,stock_reserved:0,min_quantity:1,max_quantity:10})
     providerCalls=0
     providerHasOrder=true
+    duplicateProviderStatus=null
   })
   afterAll(async()=>{
     vi.unstubAllGlobals()
@@ -105,6 +108,10 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     expect((await call(input,staffCookie)).body.data).toEqual({found:false})
     expect((await db.collection('orders').findOne({id:orderId})).payment_status).toBe('pending')
     providerHasOrder=true
+    duplicateProviderStatus='paid'
+    expect((await call(input,staffCookie)).status).toBe(409)
+    expect(await db.collection('payments').countDocuments({order_id:orderId})).toBe(0)
+    duplicateProviderStatus='failed'
     const result=await call(input,staffCookie)
     expect(result.body.data).toMatchObject({found:true,payment_status:'approved',status:'confirmed'})
     expect((await call(input,staffCookie)).body.data.payment_status).toBe('approved')
