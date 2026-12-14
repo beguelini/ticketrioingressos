@@ -9,7 +9,7 @@ type OperationSummary = {
   pending_deliveries: number
 }
 
-export function useOperationSummary() {
+export function useOperationSummary(revision=0) {
   const [summary, setSummary] = useState<OperationSummary | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -17,9 +17,9 @@ export function useOperationSummary() {
     void api.rpc('operation_summary', {}).then(result => {
       if (!active) return
       if (result.error) setError(result.error.message)
-      else setSummary(result.data as OperationSummary)
+      else { setError(''); setSummary(result.data as OperationSummary) }
     })
     return () => { active = false }
-  }, [])
+  }, [revision])
   return {summary, error}
 }
