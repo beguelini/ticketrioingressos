@@ -104,9 +104,17 @@ async function joins(db,table,row,select,who) {
   if(table==='orders'&&select.includes('order_items(')) result.order_items=(await db.collection('order_items').find({order_id:row.id,...operationalRecord}).toArray()).map(clean)
   if(table==='orders'&&(select.includes('sale_details(')||select.includes('sale_customer('))) {
     if(!salesRoles.includes(who.role)) fail('Acesso negado.',403)
-    const profile=row.customer_snapshot?null:await db.collection('customer_profiles').findOne({user_id:row.customer_id})
-    const account=row.customer_snapshot?null:await db.collection('users').findOne({id:row.customer_id})
-    result.customer=row.customer_snapshot ?? (profile?{...clean(profile),full_name:[profile.first_name,profile.last_name].filter(Boolean).join(' '),email:account?.email}: {email:account?.email})
+    const snapshot=row.customer_snapshot??{}
+    const [profile,account]=await Promise.all([
+      snapshot.full_name&&snapshot.phone?null:db.collection('customer_profiles').findOne({user_id:row.customer_id,...operationalRecord}),
+      snapshot.email?null:db.collection('users').findOne({id:row.customer_id},{projection:{email:1,is_guest:1}}),
+    ])
+    const contact={
+      full_name:snapshot.full_name||profile?.full_name||[profile?.first_name,profile?.last_name].filter(Boolean).join(' '),
+      email:snapshot.email||(account?.is_guest?undefined:account?.email),
+      phone:snapshot.phone||profile?.phone,
+    }
+    result.customer=select.includes('sale_details(')?{...clean(profile),...snapshot,...contact}:contact
     if(select.includes('sale_details(')) {
     result.payments=(await db.collection('payments').find({order_id:row.id,...operationalRecord,provider:{$ne:'simulation'}}).toArray()).map(p=>({id:p.id,status:p.status,amount_cents:p.amount_cents,method:p.method,provider:p.provider,installments:p.installments,reference:p.reference}))
     result.timeline=(await db.collection('order_events').find({order_id:row.id,...operationalRecord}).sort({created_at:1}).toArray()).map(e=>({id:e.id,note:e.note??e.event_type??e.type,created_at:e.created_at,actor:e.actor}))

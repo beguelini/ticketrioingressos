@@ -5,8 +5,8 @@ import {visitor,staff} from './support.mjs'
 import {manageStaff} from './team.mjs'
 import {upload} from './files.mjs'
 import {mediaReport,operationSummary} from './reports.mjs'
-import {quote,checkout,webhook,expire} from './commerce.mjs'
-import {fail,rateLimit} from './security.mjs'
+import {quote,checkout,webhook,expire,reconcilePayment} from './commerce.mjs'
+import {fail,rateLimit,text} from './security.mjs'
 export async function handler(req,res) {
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff')
   const send=(data,status=200)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data))}
@@ -49,6 +49,10 @@ export async function handler(req,res) {
     else if(input.kind==='function'&&input.name==='support-staff')data=await staff(db,who,input.body)
     else if(input.kind==='function'&&input.name==='manage-staff')data=await manageStaff(db,client,who,input.body,baseUrl)
     else if(input.kind==='function'&&input.name==='pagarme-checkout')data=await checkout(db,client,who,input.body,baseUrl,req,res)
+    else if(input.kind==='function'&&input.name==='reconcile-payment') {
+      if(!['administrator','finance'].includes(who.role)) fail('Acesso negado.',403)
+      data=await reconcilePayment(db,client,text(input.body?.order_id,1,80))
+    }
     else if(input.kind==='rpc'&&input.name==='quote_cart')data=await quote(db,input.body.lines)
     else if(input.kind==='rpc'&&input.name==='operation_summary')data=await operationSummary(db,who)
     else if(input.kind==='rpc'&&input.name==='media_performance')data=await mediaReport(db,who,input.body)

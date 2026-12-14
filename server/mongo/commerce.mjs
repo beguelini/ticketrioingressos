@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {fail,text,rateLimit} from './security.mjs'
 import {issueSession} from './auth.mjs'
+import {operationalRecord} from './data.mjs'
 export async function quote(db,lines,session) {
   if(!Array.isArray(lines)||!lines.length||lines.length>20)fail('invalid_cart')
   if(new Set(lines.map((l)=>l.variant_id)).size!==lines.length)fail('duplicate_variant')
@@ -21,10 +22,10 @@ export async function quote(db,lines,session) {
   if(!Number.isSafeInteger(total)||total<=0)fail('invalid_total')
   return {items,total_cents:total,currency:'BRL'}
 }
-export async function expire(db,client) {
+export async function expire(db,client,orderId) {
   const session=client.startSession()
   try {await session.withTransaction(async()=>{
-    const expired=await db.collection('orders').find({status:'pending_payment',expires_at:{$lte:new Date().toISOString()}},{session}).limit(100).toArray()
+    const expired=await db.collection('orders').find({status:'pending_payment',expires_at:{$lte:new Date().toISOString()},...(orderId?{id:orderId}:{})},{session}).limit(100).toArray()
     for(const order of expired) {
       const reservations=await db.collection('stock_reservations').find({order_id:order.id,status:'reserved'},{session}).toArray()
       for(const r of reservations)await db.collection('product_variants').updateOne({id:r.variant_id},{$inc:{stock_reserved:-r.quantity}},{session})
@@ -74,25 +75,62 @@ export async function checkout(db,client,who,input,baseUrl,req,res) {
   await db.collection('orders').updateOne({id:order.id},{$set:{pagarme_link_id:link.id,pagarme_checkout_url:link.url}})
   return {order_id:order.id,checkout_url:link.url}
 }
+async function pagarmeGet(path) {
+  if(!process.env.PAGARME_SECRET_KEY||!process.env.PAGARME_ACCOUNT_ID) fail('Integração com a Pagar.me indisponível.',503)
+  const response=await fetch(`https://api.pagar.me/core/v5${path}`,{
+    headers:{Authorization:`Basic ${Buffer.from(`${process.env.PAGARME_SECRET_KEY}:`).toString('base64')}`},
+    signal:AbortSignal.timeout(12000),
+  })
+  if(!response.ok) fail('Não foi possível consultar a Pagar.me.',503)
+  return response.json()
+}
+
+export async function reconcilePayment(db,client,orderId) {
+  const order=await db.collection('orders').findOne({id:orderId,...operationalRecord})
+  if(!order?.pagarme_link_id) fail('Pedido sem link da Pagar.me.',404)
+  const providerOrders=await pagarmeGet(`/orders?code=${encodeURIComponent(order.id)}&size=2`)
+  if(!Array.isArray(providerOrders.data)) fail('A Pagar.me retornou uma resposta inesperada.',503)
+  const matches=providerOrders.data.filter(candidate=>candidate.code===order.id)
+  if(!matches.length) return {found:false}
+  if(matches.length!==1 || Number(providerOrders.paging?.total)>1 || !/^or_[A-Za-z0-9]+$/.test(matches[0].id)) {
+    fail('Não foi possível identificar uma única transação para este pedido.',409)
+  }
+  const providerId=matches[0].id
+  const verified=await pagarmeGet(`/orders/${providerId}`)
+  await expire(db,client,order.id)
+  return applyPayment(db,client,providerId,verified,order.id)
+}
+
 export async function webhook(db,client,event) {
   if(!process.env.PAGARME_SECRET_KEY||!process.env.PAGARME_ACCOUNT_ID)fail('unavailable',503)
   if(event.account?.id!==process.env.PAGARME_ACCOUNT_ID||!/^hook_[A-Za-z0-9]+$/.test(event.id??''))fail('invalid_event')
   const providerId=event.data?.order?.id??event.data?.charge?.order?.id??event.data?.id
   if(!/^or_[A-Za-z0-9]+$/.test(providerId??''))return {ignored:true}
-  const response=await fetch(`https://api.pagar.me/core/v5/orders/${providerId}`,{headers:{Authorization:`Basic ${Buffer.from(`${process.env.PAGARME_SECRET_KEY}:`).toString('base64')}`},signal:AbortSignal.timeout(12000)})
-  if(!response.ok)fail('provider_unavailable',503)
-  const verified=await response.json(),charge=verified.charges?.find((c)=>c.status==='paid')??verified.charges?.find((c)=>c.status==='refunded')??verified.charges?.[0]
-  const amount=verified.items?.reduce((sum,i)=>sum+i.amount*i.quantity,0)
-  if(verified.id!==providerId||verified.currency!=='BRL'||!Number.isSafeInteger(amount)||amount<=0||charge?.amount!==amount)fail('invalid_provider_order')
+  const verified=await pagarmeGet(`/orders/${providerId}`)
+  await applyPayment(db,client,providerId,verified,verified.code,event)
+  return {ok:true}
+}
+
+async function applyPayment(db,client,providerId,verified,orderId,event) {
+  const charge=verified.charges?.find(c=>c.status==='paid')??verified.charges?.find(c=>c.status==='refunded')??verified.charges?.[0]
+  const amount=verified.amount??verified.items?.reduce((sum,i)=>sum+i.amount*i.quantity,0)
+  if(verified.id!==providerId||verified.code!==orderId||verified.currency!=='BRL'||!Number.isSafeInteger(amount)||amount<=0||(charge && charge.amount!==amount)) {
+    fail('O valor, a moeda ou a referência da Pagar.me diverge do pedido.',409)
+  }
   const status=charge?.status==='refunded'?'refunded':verified.status==='paid'&&charge?.status==='paid'?'approved':['failed','canceled'].includes(verified.status)?'failed':'pending'
+  if(status==='approved' && charge.paid_amount!=null && charge.paid_amount!==amount) fail('A cobrança foi paga parcialmente.',409)
   const session=client.startSession()
-  try{await session.withTransaction(async()=>{
-    if(await db.collection('webhook_events').findOne({external_event_id:event.id},{session}))return
-    const order=await db.collection('orders').findOne({id:verified.code},{session})
-    if(!order||!order.pagarme_link_id||order.total_cents!==amount||order.pagarme_order_id&&order.pagarme_order_id!==providerId)fail('order_mismatch',409)
-    await db.collection('webhook_events').insertOne({id:randomUUID(),external_event_id:event.id,event_type:event.type,order_id:order.id,created_at:new Date().toISOString()},{session})
-    // Never downgrade an approved or refunded order on an out-of-order pending event.
-    if(status==='pending'||order.payment_status==='refunded'||order.payment_status==='approved'&&status!=='refunded')return
+  try{return await session.withTransaction(async()=>{
+    const order=await db.collection('orders').findOne({id:orderId,...operationalRecord},{session})
+    if(!order||!order.pagarme_link_id||order.total_cents!==amount||order.pagarme_order_id&&order.pagarme_order_id!==providerId) {
+      fail('A transação da Pagar.me não corresponde ao pedido.',409)
+    }
+    const current={found:true,payment_status:order.payment_status,status:order.status}
+    if(event) {
+      if(await db.collection('webhook_events').findOne({external_event_id:event.id},{session}))return current
+      await db.collection('webhook_events').insertOne({id:randomUUID(),external_event_id:event.id,event_type:event.type,order_id:order.id,created_at:new Date().toISOString()},{session})
+    }
+    if(status==='pending'||order.payment_status==='refunded'||order.payment_status==='approved'&&status!=='refunded')return current
     const reservations=await db.collection('stock_reservations').find({order_id:order.id,status:'reserved'},{session}).toArray()
     const late=status==='approved'&&reservations.length===0
     for(const r of reservations)await db.collection('product_variants').updateOne({id:r.variant_id},{$inc:{stock_reserved:-r.quantity,...(status==='approved'?{stock_total:-r.quantity}:{})}},{session})
@@ -101,12 +139,13 @@ export async function webhook(db,client,event) {
     const optional=(v,max=240)=>typeof v==='string'&&v.trim()?v.trim().slice(0,max):undefined
     const customerSnapshot={...order.customer_snapshot,...Object.fromEntries(Object.entries({full_name:optional(customer.name),email:optional(customer.email),document_type:optional(customer.document_type,20),document_number:optional(customer.document,40)}).filter(([,v])=>v!==undefined))}
     if(address.line_1||address.zip_code)customerSnapshot.address=Object.fromEntries(Object.entries({street:optional(address.line_1),complement:optional(address.line_2),city:optional(address.city),state:optional(address.state,40),postal_code:optional(address.zip_code,30),country:optional(address.country,10)}).filter(([,v])=>v!==undefined))
-    await db.collection('orders').updateOne({id:order.id},{$set:{customer_snapshot:customerSnapshot,payment_status:status,status:late?'payment_review':status==='approved'?'confirmed':status==='refunded'?'refunded':'cancelled',pagarme_order_id:providerId}},{session})
+    const orderStatus=late?'payment_review':status==='approved'?'confirmed':status==='refunded'?'refunded':'cancelled'
+    await db.collection('orders').updateOne({id:order.id},{$set:{customer_snapshot:customerSnapshot,payment_status:status,status:orderStatus,pagarme_order_id:providerId}},{session})
     await db.collection('payments').updateOne({order_id:order.id},{$set:{provider:'pagarme',reference:charge?.id??providerId,method:charge?.payment_method??'unknown',installments:charge?.last_transaction?.installments??1,provider_order_id:providerId,amount_cents:amount,status},$setOnInsert:{id:randomUUID(),created_at:new Date().toISOString()}},{upsert:true,session})
     if(status==='approved'&&!late) {
       const items=await db.collection('order_items').find({order_id:order.id},{session}).toArray()
       for(const item of items)await db.collection('deliveries').insertOne({id:randomUUID(),order_item_id:item.id,status:'awaiting_supplier',created_at:new Date().toISOString()},{session})
     }
+    return {found:true,payment_status:status,status:orderStatus}
   })}finally{await session.endSession()}
-  return {ok:true}
 }

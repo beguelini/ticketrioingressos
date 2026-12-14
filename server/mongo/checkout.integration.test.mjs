@@ -3,11 +3,12 @@ import {createServer} from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {database,initialize} from '../database.mjs'
 import {handler} from './handler.mjs'
+import {issueSession} from './auth.mjs'
 const enabled=process.env.TICKETRIO_INTEGRATION==='1'
 if(enabled)process.loadEnvFile('.env.local')
 if(enabled&&process.env.DATA_BACKEND==='supabase')vi.setConfig({testTimeout:120000,hookTimeout:180000})
 describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
-  let db,client,server,base,orderId,providerCalls
+  let db,client,server,base,orderId,providerCalls,providerHasOrder
   const testDb=`ticketrio_test_${randomUUID().replaceAll('-','').slice(0,16)}`
   const nativeFetch=globalThis.fetch
   const saved={key:process.env.PAGARME_SECRET_KEY,account:process.env.PAGARME_ACCOUNT_ID}
@@ -28,17 +29,23 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
         expect(payload.max_sessions).toBe(1);expect(payload.expires_at).toBeTruthy();expect(payload.payment_settings.credit_card_settings.installments).toHaveLength(10);expect(payload.payment_settings.credit_card_settings.installments.every(i=>i.total===10000)).toBe(true)
         return new Response(JSON.stringify({id:`pl_${orderId.replaceAll('-','')}`,url:`https://payment-link.pagar.me/pl_${orderId.replaceAll('-','')}`}))
       }
+      if(String(url).includes('/core/v5/orders?')) {
+        expect(new URL(url).searchParams.get('code')).toBe(orderId)
+        const data=providerHasOrder?[{id:'or_fixture',code:orderId}]:[]
+        return Response.json({data,paging:{total:data.length}})
+      }
       if(String(url).includes('/core/v5/orders/'))return new Response(JSON.stringify({id:'or_fixture',code:orderId,currency:'BRL',status:'paid',customer:{name:'Cliente Verificado',email:'pagador@example.test',document_type:'CPF',document:'00000000000'},items:[{amount:10000,quantity:1}],charges:[{id:'ch_fixture',status:'paid',payment_method:'pix',amount:10000}]}))
       throw Error('Unexpected external request')
     })
   },180000)
   beforeEach(async()=>{
-    for(const name of ['users','sessions','orders','order_items','stock_reservations','product_variants','store_products','store_pages','store_settings','webhook_events','payments','deliveries'])await db.collection(name).deleteMany({})
+    for(const name of ['users','sessions','staff_roles','orders','order_items','stock_reservations','product_variants','store_products','store_pages','store_settings','webhook_events','payments','deliveries'])await db.collection(name).deleteMany({})
     await db.collection('store_settings').insertOne({key:'commerce_enabled',value:true})
     await db.collection('store_pages').insertOne({slug:'termos-de-compra',version:4,status:'published',approval_status:'approved'})
     await db.collection('store_products').insertOne({id:'p',name_pt:'Ingresso de teste',status:'published',sales_mode:'online',kind:'ticket'})
     await db.collection('product_variants').insertOne({id:'v',product_id:'p',name_pt:'Padrão',price_cents:10000,currency:'BRL',available:true,stock_total:2,stock_reserved:0,min_quantity:1,max_quantity:10})
     providerCalls=0
+    providerHasOrder=true
   })
   afterAll(async()=>{
     vi.unstubAllGlobals()
@@ -82,6 +89,28 @@ describe.skipIf(!enabled)('Guest checkout and finite inventory',()=>{
     expect(await db.collection('deliveries').countDocuments()).toBe(1)
     expect((await db.collection('orders').findOne({id:orderId})).customer_snapshot).toMatchObject({full_name:'Cliente Verificado',email:'pagador@example.test',document_number:'00000000000'})
     expect(await db.collection('payments').findOne({order_id:orderId})).toMatchObject({provider:'pagarme',method:'pix',reference:'ch_fixture'})
+  })
+  it('reconciles the gateway order by code for finance staff and shows the guest contact',async()=>{
+    const checkoutResponse=await call(checkout())
+    const staff={id:'finance-user',email:'finance@example.test'}
+    await db.collection('users').insertOne(staff)
+    await db.collection('staff_roles').insertOne({user_id:staff.id,role:'finance'})
+    let staffCookie
+    await issueSession(db,{setHeader:(_name,value)=>{staffCookie=value.split(';')[0]}},staff)
+    const input={kind:'function',name:'reconcile-payment',body:{order_id:orderId}}
+    expect((await call(input,checkoutResponse.cookie)).status).toBe(403)
+    const sales=await call({kind:'query',table:'orders',select:'id,customer:sale_customer(*)'},staffCookie)
+    expect(sales.body.data[0].customer).toEqual({full_name:'Cliente Teste',phone:'21999991234'})
+    providerHasOrder=false
+    expect((await call(input,staffCookie)).body.data).toEqual({found:false})
+    expect((await db.collection('orders').findOne({id:orderId})).payment_status).toBe('pending')
+    providerHasOrder=true
+    const result=await call(input,staffCookie)
+    expect(result.body.data).toMatchObject({found:true,payment_status:'approved',status:'confirmed'})
+    expect((await call(input,staffCookie)).body.data.payment_status).toBe('approved')
+    expect(await db.collection('payments').countDocuments({order_id:orderId})).toBe(1)
+    expect(await db.collection('deliveries').countDocuments()).toBe(1)
+    expect((await db.collection('product_variants').findOne({id:'v'})).stock_total).toBe(1)
   })
   it('releases expired reservations on catalog refresh and holds late payments for manual review',async()=>{
     await call(checkout())
