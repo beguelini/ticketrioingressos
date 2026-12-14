@@ -1,4 +1,5 @@
 import {fail,text} from './security.mjs'
+import {operationalRecord,salesRoles} from './data.mjs'
 export async function mediaReport(db,who,input) {
   if(!['administrator','marketing'].includes(who.role))fail('Acesso negado.',403)
   const from=text(input.from_date,10,10),to=text(input.to_date,10,10)
@@ -20,4 +21,53 @@ async function postgresMedia(db,from,to){
  union all select a.document->>'utm_source',a.document->>'utm_campaign',0,0,count(*),sum((o.document->>'total_cents')::bigint) from ${schema}.orders o join ${schema}.order_attribution a on a.document->>'order_id'=o.document->>'id' where o.document->>'payment_status'='approved' and o.document->>'is_training' is distinct from 'true' and o.document->>'created_at'>=$3 and o.document->>'created_at'<$4 group by 1,2)
  select source as utm_source,campaign as utm_campaign,sum(spend) as spend_cents,sum(leads) as leads,sum(orders) as approved_orders,sum(revenue) as revenue_cents from metrics group by 1,2`,[from,to,start,end])
  return rows.map(row=>({...row,...Object.fromEntries(['spend_cents','leads','approved_orders','revenue_cents'].map(k=>[k,Number(row[k])]))}))
+}
+
+const pendingDelivery = ['awaiting_supplier','processing','missing_data','delivery_issue','ready_for_pickup']
+
+export async function operationSummary(db,who) {
+  if(!salesRoles.includes(who.role)) fail('Acesso negado.',403)
+  if(db.kind==='supabase') {
+    const schema=db.sql(db.databaseName)
+    const [row]=await db.sql`
+      with sales as (
+        select count(*) as orders,
+          count(*) filter (where document->>'payment_status'='approved') as approved_orders,
+          coalesce(sum((document->>'total_cents')::bigint)
+            filter (where document->>'payment_status'='approved'),0) as approved_cents
+        from ${schema}.orders where document->'is_training' is distinct from 'true'::jsonb
+      ), inventory as (
+        select coalesce(sum(greatest(
+          (v.document->>'stock_total')::bigint - coalesce((v.document->>'stock_reserved')::bigint,0),0)),0) as sellable_units
+        from ${schema}.product_variants v
+        join ${schema}.store_products p on p.document->'id'=v.document->'product_id'
+        where p.document->>'status'='published' and p.document->>'sales_mode'='online'
+          and v.document->'available'='true'::jsonb and v.document->>'currency'='BRL'
+          and (v.document->>'price_cents')::bigint>0
+      )
+      select sales.*, inventory.*,
+        (select count(*) from ${schema}.deliveries
+          where document->'is_training' is distinct from 'true'::jsonb
+          and document->>'status' in ${db.sql(pendingDelivery)}) as pending_deliveries
+      from sales cross join inventory
+    `
+    return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,Number(value)]))
+  }
+  const [[sales], [inventory], pending_deliveries]=await Promise.all([
+    db.collection('orders').aggregate([
+      {$match:operationalRecord},
+      {$group:{_id:null,orders:{$sum:1},
+        approved_orders:{$sum:{$cond:[{$eq:['$payment_status','approved']},1,0]}},
+        approved_cents:{$sum:{$cond:[{$eq:['$payment_status','approved']},'$total_cents',0]}}}}
+    ]).toArray(),
+    db.collection('product_variants').aggregate([
+      {$match:{available:true,currency:'BRL',price_cents:{$gt:0}}},
+      {$lookup:{from:'store_products',localField:'product_id',foreignField:'id',as:'product'}},
+      {$match:{product:{$elemMatch:{status:'published',sales_mode:'online'}}}},
+      {$group:{_id:null,sellable_units:{$sum:{$max:[0,{$subtract:['$stock_total',{$ifNull:['$stock_reserved',0]}]}]}}}}
+    ]).toArray(),
+    db.collection('deliveries').countDocuments({...operationalRecord,status:{$in:pendingDelivery}})
+  ])
+  return {orders:sales?.orders??0,approved_orders:sales?.approved_orders??0,
+    approved_cents:sales?.approved_cents??0,sellable_units:inventory?.sellable_units??0,pending_deliveries}
 }
